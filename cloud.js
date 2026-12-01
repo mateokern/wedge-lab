@@ -8,6 +8,12 @@ const AUTH_STORE='wedge-cloud-auth-v1', META_PREFIX='wedge-cloud-meta-v1:';
 const state={auth:null,email:'',status:'',error:'',busy:false,working:false,scheduled:null,conflicts:[],lastSync:null};
 const ready=()=>/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(c.url||'')&&String(c.publishableKey||'').startsWith('sb_publishable_');
 function renderIfVisible(){if(typeof ui!=='undefined'&&ui.view==='settings'&&typeof window.render==='function')window.render();}
+const INTERNAL_DOMAIN='@wedge-lab.invalid';
+function loginIdentifier(value){const id=String(value||'').trim().toLowerCase();return /^[a-z0-9][a-z0-9_-]{2,23}$/.test(id)?id+INTERNAL_DOMAIN:id;}
+function accountLabel(){const email=state.auth?.email||'';return email.endsWith(INTERNAL_DOMAIN)?email.slice(0,-INTERNAL_DOMAIN.length):email;}
+async function login(value,password){if(state.working)throw Error('A sync is in progress. Try again when it finishes.');const email=loginIdentifier(value);if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)||!password)throw Error('Enter your username or email and password.');const result=await api('/auth/v1/token?grant_type=password','POST',{email,password},false);await completeSignIn(result);}
+async function enroll(body,authenticated){return api('/functions/v1/liu-beta-enroll','POST',body,authenticated);}
+async function enableTeamSync(){if(!state.auth)return;const meta=readMeta();if(!meta.enabled){meta.enabled=true;saveMeta(meta);}await doSync(true);}
 function note(message,error){state.status=error?'':message;state.error=error?message:'';renderIfVisible();}
 function readMeta(){const id=state.auth?.user_id;if(!id)return {enabled:false,items:{}};try{let value=JSON.parse(localStorage.getItem(META_PREFIX+id));if(value&&value.items&&typeof value.items==='object')return value;}catch(e){}return {enabled:false,items:{}};}
 function saveMeta(meta){if(!state.auth)return;try{localStorage.setItem(META_PREFIX+state.auth.user_id,JSON.stringify(meta));}catch(e){note('Sync settings could not be saved on this device. Keep your JSON backup.',true);}}
@@ -20,7 +26,7 @@ async function api(path,method,body,authenticated,extra){
  if(authenticated!==false)headers['Authorization']='Bearer '+await token();
  const response=await fetch(c.url.replace(/\/$/,'')+path,{method:method||'GET',headers,body:body===undefined||body===null?undefined:JSON.stringify(body)});
  const raw=await response.text();let val=null;try{val=raw?JSON.parse(raw):null;}catch(e){}
- if(!response.ok)throw Error(val?.msg||val?.error_description||val?.message||val?.hint||'Cloud request failed ('+response.status+').');
+ if(!response.ok)throw Error(val?.msg||val?.error_description||val?.message||val?.hint||(typeof val?.error==='string'?val.error:null)||'Cloud request failed ('+response.status+').');
  return val;
 }
 async function token(){
@@ -129,7 +135,7 @@ async function doSync(upload){
   if(conflicts.length)note('Sync found '+conflicts.length+' differing combine(s). Neither copy was overwritten. Export a JSON backup before resolving these records.',true);
   else note(uploaded+' uploaded · '+downloaded+' downloaded · '+updated+' updated. All other sessions unchanged.',false);
  }catch(e){note('Cloud sync stopped safely: '+e.message+' Your local records have not been deleted.',true);}
- finally{state.working=false;state.busy=false;renderIfVisible();}
+ finally{state.working=false;state.busy=false;renderIfVisible();if((uploaded||downloaded||updated)&&typeof WedgeTeam!=='undefined'&&typeof ui!=='undefined'&&ui.view==='team')WedgeTeam.refresh();}
 }
 async function enable(){
  if(!state.auth)return;
@@ -148,16 +154,12 @@ async function sendCode(){
 }
 
 async function signInWithPassword(){
- const email=String(document.getElementById('cloud-password-email')?.value||'').trim().toLowerCase();
+ const identifier=String(document.getElementById('cloud-password-email')?.value||'').trim();
  const password=String(document.getElementById('cloud-password')?.value||'');
- if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)||!password){note('Enter your email and password.',true);return;}
- // Do not persist or log passwords. Only the secured Supabase Auth endpoint receives them.
  const field=document.getElementById('cloud-password');if(field)field.value='';
  state.busy=true;state.error='';renderIfVisible();
- try{
-  const session=await api('/auth/v1/token?grant_type=password','POST',{email,password},false);
-  await completeSignIn(session);
- }catch(e){note('Password sign-in failed: '+e.message,true);}
+ try{await login(identifier,password);if(typeof WedgeTeam!=='undefined')await WedgeTeam.refresh();}
+ catch(e){note('Password sign-in failed: '+e.message,true);}
  finally{state.busy=false;renderIfVisible();}
 }
 async function setPassword(){
@@ -172,17 +174,19 @@ async function setPassword(){
  try{
   const user=await api('/auth/v1/user','PUT',{password},true);
   if(!user?.id)throw Error('Supabase did not confirm the password update.');
-  note('Password saved! You can now sign in on any device using your email and password.',false);
+  note('Password saved! You can now sign in on any device with your username or email and password.',false);
  }catch(e){note('Could not set password: '+e.message+' If reauthentication is required, sign in again in Safari.',true);}
  finally{state.busy=false;renderIfVisible();}
 }
 async function completeSignIn(result){
  if(!result?.access_token||!result?.refresh_token||!result?.user?.id||!result?.user?.email)
   throw Error('The sign-in did not return a valid account session.');
+ if(state.working)throw Error('A sync is in progress. Try again.');
+ if(state.auth?.user_id!==result.user.id){if(state.scheduled)clearTimeout(state.scheduled);state.scheduled=null;switchAccountData(result.user.id);if(typeof WedgeTeam!=='undefined')WedgeTeam.reset();}
  state.auth={access_token:result.access_token,refresh_token:result.refresh_token,user_id:result.user.id,
   email:result.user.email,expiresAt:Date.now()+(Number(result.expires_in)||3600)*1000};
  keepAuth();state.email='';
- note('Signed in successfully. Your local sessions are still safe. Review the account before enabling uploads.',false);
+ note('Signed in successfully. Only this account’s saved records are loaded. Guest or other account records remain separate.',false);
  await doSync(false); // Download only: never upload local personal history automatically.
 }
 function parseSignInLink(raw){
@@ -233,8 +237,10 @@ async function verify(){
  finally{state.busy=false;renderIfVisible();}
 }
 function signOut(){
- if(!confirm('Sign out of cloud sync on this device? Your local combines stay saved.'))return;
- state.auth=null;state.email='';state.error='';state.status='Signed out. All local combines remain.';keepAuth();renderIfVisible();
+ if(state.working||state.busy){note('Wait until syncing finishes before signing out.',true);return;}
+ if(!confirm('Sign out? Your personal combines stay saved under your account on this device.'))return;
+ try{switchAccountData(null);}catch(e){note('Could not safely switch local accounts. Export a backup and try again.',true);return;}
+ if(state.scheduled)clearTimeout(state.scheduled);state.scheduled=null;state.auth=null;state.email='';state.error='';state.status='Signed out. Account records remain saved separately.';keepAuth();if(typeof WedgeTeam!=='undefined')WedgeTeam.reset();renderIfVisible();
 }
 function schedule(){
  if(!state.auth||!readMeta().enabled||state.working)return;
@@ -255,7 +261,7 @@ function render(){
     '<button class="btn dark" style="margin-top:12px" data-cloud-action="send-code">Email sign-in link →</button>'+
     '<p class="footnote">Uses Supabase’s default email links; no custom SMTP template is required. On a desktop browser you can also click the email link if the Supabase redirect is configured.</p>');
  }else{
-  body='<p class="hint">Signed in as <b>'+esc(state.auth.email)+'</b> · '+n+' completed combines on this device.</p>'+
+  body='<p class="hint">Signed in as <b>'+esc(accountLabel())+'</b> · '+n+' completed combines on this device.</p>'+
    (meta.enabled?'<div class="notice">✓ Automatic personal syncing enabled for this device. Your history stays local too.</div>'+
     '<div class="inline" style="margin-top:12px"><button class="btn dark" data-cloud-action="sync">↻ Sync now</button><button class="btn ghost" data-cloud-action="signout">Sign out</button></div>':
     '<p class="hint">You can safely download existing cloud combines now. Enable upload when you are ready to back up this device’s completed sessions.</p>'+
@@ -263,8 +269,8 @@ function render(){
  }
  if(!state.auth){
   body+='<div class="divider"></div><h3>Sign in with password</h3>'+
-    '<p class="hint">Already set a Wedge Lab password? Use it to sign in directly on your iPhone, iPad, or laptop without email links.</p>'+
-    '<div class="field"><label for="cloud-password-email">Email</label><input id="cloud-password-email" type="email" autocomplete="username" placeholder="your@email.com"></div>'+
+    '<p class="hint">Use your existing email/password or beta username/password. New LIU players can create an account in Team.</p>'+
+    '<div class="field"><label for="cloud-password-email">Username or email</label><input id="cloud-password-email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Username or email"></div>'+
     '<div class="field" style="margin-top:10px"><label for="cloud-password">Password</label><input id="cloud-password" type="password" autocomplete="current-password"></div>'+
     '<button class="btn dark" style="margin-top:12px" data-cloud-action="password-signin">Sign in with password</button>';
  }else{
@@ -294,8 +300,8 @@ function action(name){
 }
 async function init(){
  restoreAuth();
- if(await acceptRedirect())return;
- if(state.auth){await doSync(readMeta().enabled);}
+ if(!(await acceptRedirect())&&state.auth){await doSync(readMeta().enabled);}
+ if(state.auth&&typeof WedgeTeam!=='undefined')await WedgeTeam.refresh();
 }
 if(typeof window.addEventListener==='function'){
  window.addEventListener('online',()=>{if(state.auth)doSync(readMeta().enabled);});
@@ -304,5 +310,5 @@ if(typeof window.addEventListener==='function'){
 if(typeof window.setInterval==='function')window.setInterval(()=>{
  if(state.auth&&!state.working&&typeof document!=='undefined'&&!document.hidden)doSync(readMeta().enabled);
 },120000);
-window.WedgeCloud={init,render,action,schedule,sync:()=>doSync(readMeta().enabled),isEnabled:()=>!!state.auth&&readMeta().enabled};
+window.WedgeCloud={init,render,action,schedule,login,enroll,request:(path,method,body)=>api(path,method,body,true),account:()=>state.auth?{user_id:state.auth.user_id,email:state.auth.email}:null,enableTeamSync,sync:()=>doSync(readMeta().enabled),isEnabled:()=>!!state.auth&&readMeta().enabled};
 })();
