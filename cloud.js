@@ -26,7 +26,7 @@ async function api(path,method,body,authenticated,extra){
  if(authenticated!==false)headers['Authorization']='Bearer '+await token();
  const response=await fetch(c.url.replace(/\/$/,'')+path,{method:method||'GET',headers,body:body===undefined||body===null?undefined:JSON.stringify(body)});
  const raw=await response.text();let val=null;try{val=raw?JSON.parse(raw):null;}catch(e){}
- if(!response.ok)throw Error(val?.msg||val?.error_description||val?.message||val?.hint||'Cloud request failed ('+response.status+').');
+ if(!response.ok)throw Error(val?.msg||val?.error_description||val?.message||val?.hint||(typeof val?.error==='string'?val.error:null)||'Cloud request failed ('+response.status+').');
  return val;
 }
 async function token(){
@@ -135,7 +135,7 @@ async function doSync(upload){
   if(conflicts.length)note('Sync found '+conflicts.length+' differing combine(s). Neither copy was overwritten. Export a JSON backup before resolving these records.',true);
   else note(uploaded+' uploaded · '+downloaded+' downloaded · '+updated+' updated. All other sessions unchanged.',false);
  }catch(e){note('Cloud sync stopped safely: '+e.message+' Your local records have not been deleted.',true);}
- finally{state.working=false;state.busy=false;renderIfVisible();}
+ finally{state.working=false;state.busy=false;renderIfVisible();if((uploaded||downloaded||updated)&&typeof WedgeTeam!=='undefined'&&typeof ui!=='undefined'&&ui.view==='team')WedgeTeam.refresh();}
 }
 async function enable(){
  if(!state.auth)return;
@@ -174,7 +174,7 @@ async function setPassword(){
  try{
   const user=await api('/auth/v1/user','PUT',{password},true);
   if(!user?.id)throw Error('Supabase did not confirm the password update.');
-  note('Password saved! You can now sign in on any device using your email and password.',false);
+  note('Password saved! You can now sign in on any device with your username or email and password.',false);
  }catch(e){note('Could not set password: '+e.message+' If reauthentication is required, sign in again in Safari.',true);}
  finally{state.busy=false;renderIfVisible();}
 }
