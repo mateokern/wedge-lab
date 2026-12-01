@@ -33,9 +33,9 @@ function perfScoreChart(sessions){
  const full=sessions.map(s=>combineScore(s.shots)),offset=full.length-v.length;
  const rolling=v.map((_,i)=>mean(full.slice(Math.max(0,offset+i-4),offset+i+1)));
  const values=[...v,...rolling],low=Math.min(...values),high=Math.max(...values),pad=Math.max(2,(high-low)*.15);
- const W=300,H=108,p=30,min=Math.max(0,low-pad),max=high+pad;
- const x=i=>v.length===1?W/2:p+(W-2*p)*i/(v.length-1),y=z=>p+(z-min)/(max-min||1)*(H-2*p);
- return '<svg class="perf-chart" viewBox="0 0 300 108" role="img" aria-label="Combine scores, chronological, improvement moves upward"><path d="M30 30H270 M30 54H270 M30 78H270" stroke="#b5d3e2" stroke-opacity=".65" fill="none"/><text x="26" y="33" text-anchor="end" font-size="9" fill="#7895AA">'+fmt(min,1)+'</text><text x="26" y="57" text-anchor="end" font-size="9" fill="#7895AA">'+fmt((min+max)/2,1)+'</text><text x="26" y="81" text-anchor="end" font-size="9" fill="#7895AA">'+fmt(max,1)+'</text><polyline points="'+rolling.map((z,i)=>x(i)+','+y(z)).join(' ')+'" fill="none" stroke="#D6A53D" stroke-dasharray="5 3" stroke-width="2"/><polyline points="'+v.map((z,i)=>x(i)+','+y(z)).join(' ')+'" fill="none" stroke="#3189B6" stroke-width="2.5"/>'+v.map((z,i)=>'<circle cx="'+x(i)+'" cy="'+y(z)+'" r="3.7" fill="#3189B6"><title>'+esc(formatDate(all[i].completedAt))+' · '+fmt(z)+'</title></circle>').join('')+'</svg>';
+ const W=300,H=108,px=32,py=16,min=Math.max(0,low-pad),max=high+pad;
+ const x=i=>v.length===1?W/2:px+(W-2*px)*i/(v.length-1),y=z=>py+(z-min)/(max-min||1)*(H-2*py);
+ return '<svg class="perf-chart" viewBox="0 0 300 108" role="img" aria-label="Combine scores, chronological, improvement moves upward"><path d="M32 16H268 M32 54H268 M32 92H268" stroke="#b5d3e2" stroke-opacity=".65" fill="none"/><text x="28" y="19" text-anchor="end" font-size="9" fill="#7895AA">'+fmt(min,1)+'</text><text x="28" y="57" text-anchor="end" font-size="9" fill="#7895AA">'+fmt((min+max)/2,1)+'</text><text x="28" y="95" text-anchor="end" font-size="9" fill="#7895AA">'+fmt(max,1)+'</text><polyline points="'+rolling.map((z,i)=>x(i)+','+y(z)).join(' ')+'" fill="none" stroke="#D6A53D" stroke-dasharray="5 3" stroke-width="2"/><polyline points="'+v.map((z,i)=>x(i)+','+y(z)).join(' ')+'" fill="none" stroke="#3189B6" stroke-width="2.5"/>'+v.map((z,i)=>'<circle cx="'+x(i)+'" cy="'+y(z)+'" r="3.7" fill="#3189B6"><title>'+esc(formatDate(all[i].completedAt))+' · '+fmt(z)+'</title></circle>').join('')+'</svg>';
 }
 function performanceDashboard(){
  const all=data.sessions.filter(s=>combineScore(s.shots)!==null);
