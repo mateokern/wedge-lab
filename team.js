@@ -7,7 +7,7 @@ const h=v=>esc(v);
 const auth=()=>WedgeCloud.account();
 const member=()=>state.owner===auth()?.user_id&&state.snapshot?.member===true;
 const input=id=>String(document.getElementById(id)?.value||'');
-function paint(){if(typeof ui!=='undefined'&&ui.view==='team')render();}
+function paint(){if(typeof ui!=='undefined'&&ui.view==='team'&&typeof window.render==='function')window.render();}
 function reset(){state.owner=null;state.snapshot=null;state.error='';state.notice='';state.selected=null;state.busy=false;}
 function startNotice(){
  if(member())return '<div class="notice" style="margin-bottom:16px"><b>🦈 LIU leaderboard:</b> '+(ui.preset==='ladder'||ui.preset==='custom'?'This training session counts toward weekly practice activity only.':'This standard combine automatically counts toward the team leaderboard when synced.')+' Your shot data and personal analytics stay private.</div>';
